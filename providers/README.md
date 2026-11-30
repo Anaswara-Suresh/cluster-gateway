@@ -130,7 +130,12 @@ probe a timeout longer than the check's own.
 ### 5. Ship `template.cue`
 
 `template.cue` in the provider's directory holds `#ProviderConfig`, the
-schema of the config. A chart copies it into the registration, and the
+schema of the config. `charts/cluster-gateway/files/<name>.cue` is a checked
+copy of it: a chart cannot load a file from outside its directory, so the copy
+is kept by hand and `TestChartSchemasAreCopies` (in
+`pkg/credentialplugin/plugintest`) fails when the two differ. After a change
+run `cp providers/<name>/template.cue charts/cluster-gateway/files/<name>.cue`.
+The chart puts that copy into the registration, and the
 KubeVela admission webhook checks a SpokeCluster against it. Keep it in step
 with the Go validation: `plugintest.CompareTemplate` in a unit test fails
 when the two name different fields or disagree on which are optional. It
@@ -139,7 +144,10 @@ does not compare the patterns.
 ### 6. Register
 
 One ConfigMap in the namespace cluster-gateway reads Secrets from
-(`--secret-namespace`). The chart renders it. Exactly one ConfigMap may claim
+(`--secret-namespace`). `charts/cluster-gateway` renders it, with the
+provider's Deployment, certificate and allowlist, when `providers.<name>.enabled`
+is set. A provider that is not in that chart ships its own chart and
+registration. Exactly one ConfigMap may claim
 a name: with none, or with two, cluster-gateway refuses the cluster.
 
 ```yaml
