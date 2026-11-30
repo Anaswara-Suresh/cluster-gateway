@@ -19,3 +19,6 @@ ocmIntegration:
 featureGate:
   healthiness: false
   secretCache: false
+  # Enables the "Provider" credential type: a cluster Secret names a cluster
+  # credential plugin and holds no credential. Off by default.
+  clusterCredentialPlugins: false

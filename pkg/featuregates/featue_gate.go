@@ -45,6 +45,14 @@ const (
 	// SecretCache runs a OCM ManagedCluster informer inside the apiserver which
 	// provides a cache for reading ManagedCluster.
 	OCMClusterCache featuregate.Feature = "OCMClusterCache"
+
+	// alpha: v1.10.0
+	//
+	// ClusterCredentialPlugins enables the "Provider" credential type: the
+	// cluster Secret names a cluster credential plugin and holds no
+	// credential, and the proxy asks that plugin for one. When the gate is
+	// off, a request to such a cluster is refused.
+	ClusterCredentialPlugins featuregate.Feature = "ClusterCredentialPlugins"
 )
 
 var DefaultKubeFedFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
@@ -52,4 +60,5 @@ var DefaultKubeFedFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec
 	SecretCache:               {Default: true, PreRelease: featuregate.Beta},
 	ClientIdentityPenetration: {Default: false, PreRelease: featuregate.Alpha},
 	OCMClusterCache:           {Default: true, PreRelease: featuregate.Beta},
+	ClusterCredentialPlugins:  {Default: false, PreRelease: featuregate.Alpha},
 }

@@ -1,0 +1,26 @@
+# Placeholder for the provider's serving certificate. Generate a CA and a
+# certificate for the Service name, then create the Secret from the files
+# instead of applying this one:
+#
+#   openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+#     -subj "/CN=test-credential-plugin-ca" -keyout ca.key -out ca.crt
+#   openssl req -newkey rsa:2048 -nodes \
+#     -subj "/CN=test-credential-plugin.vela-system.svc" -keyout tls.key -out tls.csr
+#   printf "subjectAltName=DNS:test-credential-plugin.vela-system.svc,DNS:test-credential-plugin.vela-system.svc.cluster.local" > san.ext
+#   openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+#     -days 30 -extfile san.ext -out tls.crt
+#   kubectl -n vela-system create secret tls test-credential-plugin-tls \
+#     --cert=tls.crt --key=tls.key
+#
+# Then put ca.crt into registration.yaml:
+#   kubectl -n vela-system create configmap cluster-credential-plugin-test \
+#     --from-file=ca.crt=ca.crt ... (see registration.yaml for the other keys)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: test-credential-plugin-tls
+  namespace: vela-system
+type: kubernetes.io/tls
+stringData:
+  tls.crt: REPLACE_WITH_tls.crt
+  tls.key: REPLACE_WITH_tls.key

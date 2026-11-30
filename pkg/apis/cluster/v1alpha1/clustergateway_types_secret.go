@@ -44,9 +44,26 @@ var _ rest.Lister = &ClusterGateway{}
 const (
 	AnnotationKeyClusterGatewayStatusHealthy       = "status.cluster.core.oam.dev/healthy"
 	AnnotationKeyClusterGatewayStatusHealthyReason = "status.cluster.core.oam.dev/healthy-reason"
+
+	// SecretDataKeyProvider names the provider of a Provider cluster.
+	SecretDataKeyProvider = "provider"
+	// SecretDataKeyProviderConfig is the provider's config, as JSON.
+	SecretDataKeyProviderConfig = "provider-config"
 )
 
+// Get returns the ClusterGateway without its credential. The proxy reads the
+// credential through GetWithCredential.
 func (in *ClusterGateway) Get(ctx context.Context, name string, _ *metav1.GetOptions) (runtime.Object, error) {
+	clusterGateway, err := in.GetWithCredential(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return toAPIObject(clusterGateway), nil
+}
+
+// GetWithCredential returns the ClusterGateway with the credential its Secret
+// holds. It is for the proxy only and must never back an API response.
+func (in *ClusterGateway) GetWithCredential(ctx context.Context, name string) (*ClusterGateway, error) {
 	if singleton.GetSecretControl() == nil {
 		return nil, fmt.Errorf("loopback secret client are not inited")
 	}
@@ -101,14 +118,14 @@ func (in *ClusterGateway) List(ctx context.Context, opt *internalversion.ListOpt
 					klog.Warningf("skipping %v: failed converting clustergateway resource", secret.Name)
 					continue
 				}
-				list.Items = append(list.Items, *gw)
+				list.Items = append(list.Items, *toAPIObject(gw))
 			} else {
 				gw, err := convertFromSecret(secret)
 				if err != nil {
 					klog.Warningf("skipping %v: failed converting clustergateway resource", secret.Name)
 					continue
 				}
-				list.Items = append(list.Items, *gw)
+				list.Items = append(list.Items, *toAPIObject(gw))
 			}
 		}
 		return list, nil
@@ -120,7 +137,7 @@ func (in *ClusterGateway) List(ctx context.Context, opt *internalversion.ListOpt
 			klog.Errorf("failed converting secret to gateway: %v", err)
 			continue
 		}
-		list.Items = append(list.Items, *gw)
+		list.Items = append(list.Items, *toAPIObject(gw))
 	}
 	return list, nil
 }
@@ -141,7 +158,33 @@ func convertFromSecret(clusterSecret *v1.Secret) (*ClusterGateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	return convert(caData, endpoint, caData == nil, clusterSecret)
+	// A Provider cluster never falls back to insecure TLS: when its Secret has
+	// no CA, the provider's cluster-info gives one.
+	insecure := caData == nil && !isProviderSecret(clusterSecret)
+	return convert(caData, endpoint, insecure, clusterSecret)
+}
+
+func isProviderSecret(secret *v1.Secret) bool {
+	return CredentialType(secret.Labels[common.LabelKeyClusterCredentialType]) == CredentialTypeProvider
+}
+
+// toAPIObject makes the object that Get, List and the health update return:
+// without a credential, and for a Provider cluster with the endpoint and the
+// CA its provider gave, when the cache holds them. It never calls a provider.
+func toAPIObject(c *ClusterGateway) *ClusterGateway {
+	return redactCredential(withCachedProviderAccess(c))
+}
+
+// redactCredential strips the token, the certificate and the key, and keeps
+// the credential type. Reading a ClusterGateway never returns a credential.
+func redactCredential(c *ClusterGateway) *ClusterGateway {
+	if c == nil || c.Spec.Access.Credential == nil {
+		return c
+	}
+	out := c.DeepCopy()
+	out.Spec.Access.Credential = &ClusterAccessCredential{Type: c.Spec.Access.Credential.Type}
+	out.Spec.ProviderConfig = nil
+	return out
 }
 
 func convertFromManagedClusterAndSecret(managedCluster *clusterv1.ManagedCluster, clusterSecret *v1.Secret) (*ClusterGateway, error) {
@@ -192,6 +235,13 @@ func convert(caData []byte, apiServerEndpoint string, insecure bool, secret *v1.
 	if !ok {
 		endpointType = string(ClusterEndpointTypeConst)
 	}
+	isProvider := isProviderSecret(secret)
+	if isProvider {
+		// Only what the Secret holds goes into the object. The endpoint and
+		// the CA a provider gave are added for API responses only, in
+		// toAPIObject: the proxy must not take them for Secret values.
+		insecure = false
+	}
 	var proxyURL *string
 	if url, useProxy := secret.Data["proxy-url"]; useProxy && len(url) > 0 {
 		proxyURL = pointer.String(string(url))
@@ -204,7 +254,7 @@ func convert(caData []byte, apiServerEndpoint string, insecure bool, secret *v1.
 	case ClusterEndpointTypeConst:
 		fallthrough // backward compatibility
 	default:
-		if len(apiServerEndpoint) == 0 {
+		if len(apiServerEndpoint) == 0 && !isProvider {
 			return nil, errors.New("missing label key: api-endpoint")
 		}
 		if insecure {
@@ -259,6 +309,19 @@ func convert(caData []byte, apiServerEndpoint string, insecure bool, secret *v1.
 		}
 
 		c.Spec.Access.Credential = credential
+
+	case CredentialTypeProvider:
+		// No provider is called here: convert runs on get, list and the
+		// health update. The proxy resolves the credential.
+		providerName := strings.TrimSpace(string(secret.Data[SecretDataKeyProvider]))
+		if len(providerName) == 0 {
+			return nil, fmt.Errorf("missing secret data key: %s", SecretDataKeyProvider)
+		}
+		c.Spec.Provider = providerName
+		c.Spec.ProviderConfig = secret.Data[SecretDataKeyProviderConfig]
+		c.Spec.Access.Credential = &ClusterAccessCredential{
+			Type: CredentialTypeProvider,
+		}
 
 	default:
 		return nil, fmt.Errorf("unrecognized secret credential type %v", credentialType)

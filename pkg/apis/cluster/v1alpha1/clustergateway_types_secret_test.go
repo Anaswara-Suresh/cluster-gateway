@@ -533,7 +533,9 @@ func TestGetClusterGateway(t *testing.T) {
 	storage := &ClusterGateway{}
 	gwRaw, err := storage.Get(context.TODO(), testName, &metav1.GetOptions{})
 	assert.NoError(t, err)
-	assert.Equal(t, expected, gwRaw)
+	// Get never returns the credential.
+	assert.Equal(t, redactCredential(expected), gwRaw)
+	assert.Empty(t, gwRaw.(*ClusterGateway).Spec.Access.Credential.ServiceAccountToken)
 }
 
 func TestListClusterGateway(t *testing.T) {
@@ -564,7 +566,9 @@ func TestListClusterGateway(t *testing.T) {
 	expected, err := convertFromSecret(input)
 	assert.NoError(t, err)
 	gw := gws.(*ClusterGatewayList).Items[0]
-	assert.Equal(t, expected, &gw)
+	// List never returns the credential.
+	assert.Equal(t, redactCredential(expected), &gw)
+	assert.Nil(t, gw.Spec.Access.Credential.X509)
 }
 
 func TestListHybridClusterGateway(t *testing.T) {

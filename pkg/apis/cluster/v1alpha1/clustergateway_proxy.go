@@ -36,8 +36,10 @@ import (
 	"github.com/oam-dev/cluster-gateway/pkg/metrics"
 
 	"github.com/pkg/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 	apiproxy "k8s.io/apimachinery/pkg/util/proxy"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -105,11 +107,10 @@ func (c *ClusterGatewayProxy) Connect(ctx context.Context, id string, options ru
 	if c.Parent == nil {
 		return nil, fmt.Errorf("no parent storage found")
 	}
-	parentObj, err := c.Parent.Get(ctx, id, &metav1.GetOptions{})
+	clusterGateway, err := c.getClusterGateway(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("no such cluster %v", id)
+		return nil, err
 	}
-	clusterGateway := parentObj.(*ClusterGateway)
 
 	reqInfo, _ := request.RequestInfoFrom(ctx)
 	factory := request.RequestInfoFactory{
@@ -168,6 +169,40 @@ func (c *ClusterGatewayProxy) Connect(ctx context.Context, id string, options ru
 			metrics.RecordProxiedRequestsDuration(proxyReqInfo.Resource, proxyReqInfo.Verb, id, code, time.Since(ts))
 		},
 	}, nil
+}
+
+// credentialGetter is implemented by the parent storage. Its Get strips the
+// credential, which the proxy needs.
+type credentialGetter interface {
+	GetWithCredential(ctx context.Context, name string) (*ClusterGateway, error)
+}
+
+// getClusterGateway reads the target cluster with its credential. A cluster
+// that does not exist stays a NotFound. Any other failure keeps its cause.
+func (c *ClusterGatewayProxy) getClusterGateway(ctx context.Context, id string) (*ClusterGateway, error) {
+	var clusterGateway *ClusterGateway
+	var err error
+	if getter, ok := c.Parent.(credentialGetter); ok {
+		clusterGateway, err = getter.GetWithCredential(ctx, id)
+	} else {
+		var parentObj runtime.Object
+		if parentObj, err = c.Parent.Get(ctx, id, &metav1.GetOptions{}); err == nil {
+			clusterGateway = parentObj.(*ClusterGateway)
+		}
+	}
+	if err == nil {
+		return clusterGateway, nil
+	}
+	gr := schema.GroupResource{Group: config.MetaApiGroupName, Resource: config.MetaApiResourceName}
+	if apierrors.IsNotFound(err) {
+		notFound := apierrors.NewNotFound(gr, id)
+		notFound.ErrStatus.Message = fmt.Sprintf("no such cluster %v", id)
+		return nil, notFound
+	}
+	if _, ok := err.(apierrors.APIStatus); ok {
+		return nil, err
+	}
+	return nil, apierrors.NewInternalError(fmt.Errorf("failed reading cluster %v: %v", id, err))
 }
 
 func (c *ClusterGatewayProxy) NewConnectOptions() (runtime.Object, bool, string) {
@@ -229,6 +264,16 @@ func (p *proxyHandler) ServeHTTP(_writer http.ResponseWriter, request *http.Requ
 		p.finishFunc(writer.statusCode)
 	}()
 	cluster := p.clusterGateway
+	if isProviderCluster(cluster) {
+		// Resolve the credential, and the endpoint and CA when the Secret has
+		// none, before anything below reads them.
+		resolved, status := resolveProviderCluster(request, cluster)
+		if status != nil {
+			writeProviderStatus(writer, status)
+			return
+		}
+		cluster = resolved
+	}
 	if cluster.Spec.Access.Credential == nil {
 		responsewriters.InternalError(writer, request, fmt.Errorf("proxying cluster %s not support due to lacking credentials", cluster.Name))
 		return

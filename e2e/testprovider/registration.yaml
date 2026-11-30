@@ -1,0 +1,23 @@
+# The provider registration. It must be in the namespace cluster-gateway
+# reads Secrets from. The label value is the provider name: exactly one
+# ConfigMap may claim a name.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-credential-plugin-test
+  namespace: vela-system
+  labels:
+    cluster.core.oam.dev/cluster-credential-plugin: test
+data:
+  endpoint: https://test-credential-plugin.vela-system.svc:8443
+  # The CA of the serving certificate, from serving-cert.yaml.
+  ca.crt: |
+    REPLACE_WITH_ca.crt
+  protocolVersions: v1alpha1
+  capabilities: credential,clusterInfo
+  template.cue: |
+    #ProviderConfig: {
+      endpoint: =~"^https://.+"
+      caData:   string // base64 of the PEM CA bundle
+      token:    string
+    }

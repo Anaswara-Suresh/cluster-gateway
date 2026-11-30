@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: test-credential-plugin
+  namespace: vela-system
+  labels:
+    app: test-credential-plugin
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: test-credential-plugin
+  template:
+    metadata:
+      labels:
+        app: test-credential-plugin
+    spec:
+      serviceAccountName: test-credential-plugin
+      containers:
+        - name: provider
+          image: test-credential-plugin:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - --bind-address=:8443
+            - --tls-cert-file=/etc/credential-plugin/tls/tls.crt
+            - --tls-private-key-file=/etc/credential-plugin/tls/tls.key
+            # The audience names this provider. cluster-gateway asks for a
+            # token with exactly this audience.
+            - --audience=cluster-gateway.cluster.core.oam.dev/credential-plugin/test
+            # The ServiceAccount cluster-gateway runs as. Repeatable.
+            # charts/cluster-gateway: <release namespace>/cluster-gateway.
+            # The vela-core chart: the vela-core ServiceAccount.
+            - --allowed-caller=system:serviceaccount:vela-system:cluster-gateway
+            # The cluster names (Secret names) this provider serves. Empty
+            # refuses every cluster.
+            - --allowed-clusters=spoke-test
+            - --ttl=2m
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: https
+              scheme: HTTPS
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+              scheme: HTTPS
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/credential-plugin/tls
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: tls
+          secret:
+            secretName: test-credential-plugin-tls

@@ -58,6 +58,10 @@ type ClusterGatewaySpec struct {
 	Provider    string                            `json:"provider"`
 	Access      ClusterAccess                     `json:"access"`
 	ProxyConfig *ClusterGatewayProxyConfiguration `json:"-"`
+	// ProviderConfig is the provider-config value of a Provider cluster's
+	// Secret. It is handed to the provider named by Provider when a request
+	// is proxied, and is never returned to API clients.
+	ProviderConfig []byte `json:"-"`
 }
 
 type ClusterAccess struct {
@@ -82,6 +86,11 @@ const (
 	// accessing the cluster. The generated credential can be either a service
 	// account token or X509 certificate and key.
 	CredentialTypeDynamic CredentialType = "Dynamic"
+	// CredentialTypeProvider means that the Secret holds no credential. A
+	// cluster credential plugin (a "provider"), named in the Secret, mints
+	// one when a request is proxied. Needs the ClusterCredentialPlugins
+	// feature gate.
+	CredentialTypeProvider CredentialType = "Provider"
 )
 
 type ClusterEndpointType string
